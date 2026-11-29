@@ -155,6 +155,12 @@ every bug fix.
   (`PinnedInputPolicy`) and replaces a failed one on the next replug or
   10 s poll; "if audio == nil" alone left tinker deaf for 10 hours after an
   adapter unplug (2026-10-28).
+- Never let an AVAudioEngine deallocate right after a device change:
+  AVFAudio's IOUnitPropertyListener queues blocks that hold no reference
+  to the engine, so a dealloc during the post-release rebind crashed
+  tinker with EXC_BAD_ACCESS (2026-11-28, macOS 27.2.1). `teardownEngine`
+  hands every stopped engine to `AudioEngineGraveyard`, which frees it
+  only after 5 s with no device-list or default-input change.
 - SpeechTranscriber needs `[.volatileResults, .fastResults]` or output
   arrives in multi-second clumps. Never type inline in the results loop —
   the typing worker converges on the latest hypothesis.

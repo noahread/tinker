@@ -64,4 +64,21 @@ func runAudioBindingTests() {
     expect(!fresh.startFailed, "backend: a never-started backend has not failed")
     expect(!fresh.isRunning, "backend: a never-started backend is not running")
 
+    // Regression for 2026-11-28: the rebind deallocated the old engine 0.5s
+    // after a default-input change while AVFAudio still had a property
+    // listener block queued for it -> EXC_BAD_ACCESS. Retired engines are
+    // now held until the device state has been quiet.
+    typealias Yard = AudioEngineGraveyard
+    let q = Yard.quietPeriod
+    expect(!Yard.canRelease(now: 100.5, buriedAt: 100, lastActivity: 100),
+           "graveyard: the incident (0.5s after the change) is held")
+    expect(!Yard.canRelease(now: 100 + q + 1, buriedAt: 100, lastActivity: 100 + q),
+           "graveyard: old burial but a fresh device change is held")
+    expect(!Yard.canRelease(now: 100 + q - 0.1, buriedAt: 100, lastActivity: 0),
+           "graveyard: quiet devices but a fresh burial is held")
+    expect(Yard.canRelease(now: 100 + q, buriedAt: 100, lastActivity: 100),
+           "graveyard: released once burial and last change are both quiet")
+    expect(Yard.canRelease(now: 100 + Yard.maxHold, buriedAt: 100, lastActivity: 100 + Yard.maxHold),
+           "graveyard: never held past the cap")
+
 }

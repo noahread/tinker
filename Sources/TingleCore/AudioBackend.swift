@@ -392,6 +392,7 @@ public final class AudioBackend: TingBackend {
         // ms; probe once after the dust settles (and again on the next
         // coordinator poll if the engine is still mid-rebuild).
         defaultInputListener = AudioDeviceCatalog.onDefaultInputChanged(queue: AudioEngineOps.queue) { [weak self] in
+            AudioEngineGraveyard.noteDeviceActivity()
             AudioEngineOps.queue.asyncAfter(deadline: .now() + 0.5) { self?.recheckDeviceBinding() }
         }
     }
@@ -410,6 +411,9 @@ public final class AudioBackend: TingBackend {
             if removeTap { engine.inputNode.removeTap(onBus: 0) }
             engine.stop()
         }
+        // Never let the engine deallocate here: AVFAudio may still have
+        // device-property listener blocks queued for it (crash 2026-11-28).
+        AudioEngineGraveyard.bury(engine)
     }
 
     // MARK: - Test seams

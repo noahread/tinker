@@ -393,6 +393,7 @@ final class DetectionCoordinator {
 
     private func audioDevicesChanged() {
         log.info("audio device list changed; re-evaluating")
+        AudioEngineGraveyard.noteDeviceActivity()
         guard serial == nil else { return }
         // If the active device vanished, stop and (in auto mode) resume
         // scanning immediately — never a silent default-mic fallback.
