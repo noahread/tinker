@@ -22,6 +22,10 @@ public enum TingAction: Equatable {
     /// Waits briefly for a late-arriving transcript from a fallback
     /// transcription app. Default on the white button (mode1–mode4).
     case send
+    /// tinker: put a toggle-style dictation app back in step with the
+    /// handle (stop a recording that is running with the handle up, drop
+    /// a stuck held key). Also in the menu as "Reset Dictation".
+    case resyncDictation
 
     /// Short human-readable description (menu display).
     public var summary: String {
@@ -38,6 +42,8 @@ public enum TingAction: Equatable {
             return "erase last dictation"
         case .send:
             return "send (app's submit shortcut)"
+        case .resyncDictation:
+            return "reset dictation state"
         }
     }
 }
@@ -69,10 +75,12 @@ extension TingAction: Codable {
             self = .eraseDictation
         case "send":
             self = .send
+        case "resyncDictation":
+            self = .resyncDictation
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type, in: container,
-                debugDescription: "unknown action type \"\(type)\" (expected \"keystroke\", \"shell\", \"keyHold\", \"dictate\", \"eraseDictation\" or \"send\")"
+                debugDescription: "unknown action type \"\(type)\" (expected \"keystroke\", \"shell\", \"keyHold\", \"dictate\", \"eraseDictation\", \"send\" or \"resyncDictation\")"
             )
         }
     }
@@ -97,6 +105,8 @@ extension TingAction: Codable {
             try container.encode("eraseDictation", forKey: .type)
         case .send:
             try container.encode("send", forKey: .type)
+        case .resyncDictation:
+            try container.encode("resyncDictation", forKey: .type)
         }
     }
 }
@@ -462,6 +472,9 @@ public final class ConfigStore {
     #                                            press again for earlier takes
     #   { type = "send" }                        submit with the frontmost app's
     #                                            send shortcut (see [routing])
+    #   { type = "resyncDictation" }             reset a toggle-style app that
+    #                                            has ended up reversed (records
+    #                                            when you let go)
     #   { type = "keystroke", key = "return", modifiers = ["cmd"] }
     #   { type = "keyHold",   key = "f5" }       held until handle release
     #   { type = "shell",     command = "..." }  run with /bin/zsh -lc
@@ -586,6 +599,9 @@ public final class ConfigStore {
     # also cycles the ting's own mode LED - harmless, white sends in every
     # mode.
     modeChange = { type = "eraseDictation" }
+    # Orange: put a toggle-style dictation app back in step when holding
+    # has started to STOP it and letting go to START it.
+    fxChange = { type = "resyncDictation" }
 
     # Orange: unmapped. It cycles the ting's voice preset on the device
     # (all four are dry after Flash EP). Example - summon your agent:

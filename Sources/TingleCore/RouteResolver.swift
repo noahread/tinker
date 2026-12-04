@@ -74,6 +74,7 @@ public enum RouteResolver {
         case .dictate?: return "dictate"
         case .eraseDictation?: return "erase"
         case .send?: return "send"
+        case .resyncDictation?: return "reset"
         case nil: return "nothing"
         }
     }
@@ -120,6 +121,7 @@ public enum RouteResolver {
         case .shell?: summary = "shell"
         case .eraseDictation?: summary = "erase"
         case .send?: summary = "send"
+        case .resyncDictation?: summary = "reset"
         }
         return Route(kind: .builtin, name: builtinName, bundleId: nil, down: down, up: up, summary: summary)
     }

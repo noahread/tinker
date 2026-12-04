@@ -35,6 +35,8 @@ final class ActionRunner {
         case .send:
             // Resolved per frontmost app by AppDelegate.performSend — never expected here.
             log.error("send action reached ActionRunner; routing bug")
+        case .resyncDictation:
+            log.error("resyncDictation action reached ActionRunner; routing bug")
         }
     }
 

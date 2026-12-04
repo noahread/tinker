@@ -185,6 +185,8 @@ runRewriteTests()
 runFlasherTests()
 runAudioEngineOpsTests()
 runAudioBindingTests()
+runToggleGuardTests()
+runUpdateCheckTests()
 runAudioHardwareTests()
 
 print(failures == 0 ? "OK — \(passes) assertions passed"

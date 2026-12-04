@@ -41,6 +41,11 @@ public enum TingleApp {
                 exit(1)
             }
         }
+        // Updater self-test: what GitHub offers this build, and (=download)
+        // whether the latest release downloads and verifies. Installs nothing.
+        if let mode = ProcessInfo.processInfo.environment["TINGLE_UPDATE_CHECK"] {
+            exit(Updater().selfTest(download: mode == "download"))
+        }
         exitIfAlreadyRunning()
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -82,6 +87,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastFallbackClosedAt: Date?
     private var lastExternalKeyAt: Date?
     private var pendingSend: Timer?
+    /// Toggle routes: whether the app is really recording (ToggleGuard).
+    private var toggleGuard = ToggleGuard()
+    /// The opening action, while it waits out the input-switch delay.
+    private var pendingDown: DispatchWorkItem?
+    private var pendingDownWouldPost = false
+    /// Whether / when this squeeze's opening action was actually sent.
+    private var downPosted = false
+    private var downPostedAt: Date?
+    /// A release waiting for the app to finish starting (ToggleGuard.wait).
+    private var pendingRelease: Timer?
+    private var squeezeEpoch = SqueezeEpoch()
 
     private let log = Logger(subsystem: Log.subsystem, category: "app")
 
@@ -106,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController = StatusItemController(
             configStore: configStore, coordinator: coordinator, permissions: permissions)
         statusItemController.onSimulatedEvent = { [weak self] event in self?.handle(event: event) }
+        statusItemController.onResyncDictation = { [weak self] in self?.resyncDictation() }
         userInputMonitor.onUserInput = { [weak self] in
             self?.dictation.contentMoved()
         }
@@ -233,6 +250,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        if action == .resyncDictation {
+            resyncDictation()
+            return
+        }
+
         // A typing action while dictation is live changes the text field
         // under the typer; freeze what's on screen first so corrections
         // can't backspace over it (the overwrite bug).
@@ -263,6 +285,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         log.info("route: \(route.name, privacy: .public) (\(String(describing: route.kind), privacy: .public)) → \(route.summary, privacy: .public)")
+        // A new squeeze supersedes a release still waiting on the app,
+        // and voids a withheld closing press from the one before.
+        squeezeEpoch.advance()
+        pendingRelease?.invalidate()
+        pendingRelease = nil
+        pendingDown?.cancel()
+        pendingDown = nil
+        downPosted = false
+        downPostedAt = nil
         statusItemController.setActiveRoute(route)
         LevelMeter.shared.arm()
 
@@ -284,12 +315,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 _ = WarmCapture.shared.holdForMetering(uid: uid)
             }
         }
+        // Toggle apps: never press the chord when the app is already
+        // recording — that is the reversed state, and pressing would stop
+        // it for the whole hold.
+        var postDown = true
+        if let id = route.toggleBundleID {
+            let recording = AppRecordingProbe.isRecording(bundleID: id)
+            if toggleGuard.press(bundle: id, recording: recording) == .skipAlreadyRecording {
+                log.warning("\(route.name, privacy: .public) is already recording; not toggling it (back in step on release)")
+                postDown = false
+            }
+        }
         let fire = { [self] in
+            pendingDown = nil
+            guard postDown else { return }
             switch down {
             case .keystroke, .keyHold: dictation.contentMoved()
             default: break
             }
             actionRunner.run(down)
+            downPosted = true
+            downPostedAt = Date()
         }
         if configStore.config.routing.switchDefaultInput, let uid = InputDeviceSelector.resolvedCaptureUID() {
             inputSwitcher.engage(uid: uid)
@@ -299,7 +345,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 50 ms after the switch, while 300 ms is reliable. The meter
             // engine waits longer still, since the switch posts a
             // configuration change that would discard it.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: fire)
+            let item = DispatchWorkItem(block: fire)
+            pendingDown = item
+            pendingDownWouldPost = postDown
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: item)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: startMeter)
         } else {
             fire()
@@ -356,12 +405,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WarmCapture.shared.releaseMetering()
         inputSwitcher.restore()
         guard let route else { return }
+        // Released inside the input-switch delay, before the opening
+        // action went out: cancel it and send nothing. Letting both run
+        // posted them in REVERSE order (close, then open 0.3 s later) —
+        // a held key stuck down, or a toggle pair an app could half-drop.
+        if let pending = pendingDown {
+            pending.cancel()
+            pendingDown = nil
+            if pendingDownWouldPost {
+                log.info("route \(route.name, privacy: .public): released before the press was sent; skipping both")
+                return
+            }
+        }
         guard let up else {
             if route.up != nil {
                 log.info("route \(route.name, privacy: .public): app gone; skipping up action")
             }
             return
         }
+        guard let id = route.toggleBundleID else {
+            fireUp(up, route: route)
+            return
+        }
+        settleToggleRelease(route: route, bundle: id, up: up)
+    }
+
+    /// Post a route's closing action, in the app it was opened in.
+    private func fireUp(_ up: TingAction, route: Route) {
         let fire = { [self] in
             if case .keystroke = up { dictation.contentMoved() }
             actionRunner.run(up)
@@ -377,6 +447,119 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             fire()
         }
+    }
+
+    /// Close a toggle route by what the app is actually doing: press the
+    /// chord only if the app is recording, so the pair can never end up
+    /// reversed. Waits out a slow start instead of guessing.
+    private func settleToggleRelease(route: Route, bundle: String, up: TingAction) {
+        let posted = downPosted
+        let postedAt = downPostedAt
+        let decide: () -> ToggleGuard.Release = { [self] in
+            toggleGuard.release(
+                bundle: bundle, recording: AppRecordingProbe.isRecording(bundleID: bundle),
+                downPosted: posted, sinceDownPosted: postedAt.map { Date().timeIntervalSince($0) })
+        }
+        let act: (ToggleGuard.Release) -> Bool = { [self] decision in
+            switch decision {
+            case .wait:
+                return false
+            case .post:
+                fireUp(up, route: route)
+                verifyStopped(route: route, bundle: bundle)
+                return true
+            case .skipNotRecording:
+                log.warning("\(route.name, privacy: .public) is not recording; not toggling it (the opening press did not take)")
+                if posted { closeLateStart(route: route, bundle: bundle, up: up) }
+                return true
+            }
+        }
+        if act(decide()) { return }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            if act(decide()) {
+                t.invalidate()
+                if self.pendingRelease === t { self.pendingRelease = nil }
+            }
+        }
+        pendingRelease = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// The closing press was withheld because the app had not started
+    /// recording. If it turns out to have started late, tinker still owes
+    /// it that press: the handle is up and the app is recording because of
+    /// this squeeze, so closing it is not a guess.
+    private func closeLateStart(route: Route, bundle: String, up: TingAction) {
+        let epoch = squeezeEpoch.current
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            guard let self else { return }
+            let recording = AppRecordingProbe.isRecording(bundleID: bundle)
+            // A newer squeeze or a reset owns the app's state now.
+            guard self.squeezeEpoch.owesLateClose(
+                scheduledIn: epoch, sessionActive: self.routeSession.active != nil,
+                recording: recording) else { return }
+            self.toggleGuard.observe(bundle: bundle, recording: recording)
+            self.log.warning("\(route.name, privacy: .public) started recording late; sending the withheld closing press")
+            self.fireUp(up, route: route)
+        }
+    }
+
+    /// A few seconds after the closing chord the app should be idle. This
+    /// only reports (and teaches the guard what idle looks like): pressing
+    /// again on a guess could start a recording nobody asked for. The next
+    /// squeeze, or Reset Dictation, puts it right.
+    private func verifyStopped(route: Route, bundle: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            guard let self, self.routeSession.active == nil else { return }
+            let recording = AppRecordingProbe.isRecording(bundleID: bundle)
+            self.toggleGuard.observe(bundle: bundle, recording: recording)
+            guard recording == true, self.toggleGuard.trusts(bundle) else { return }
+            self.log.error("\(route.name, privacy: .public) is still recording 3 s after release; next squeeze or Reset Dictation resyncs")
+            self.statusItemController.setDictationStatus("\(route.name) is still recording — press orange or squeeze once to reset")
+        }
+    }
+
+    /// Orange button / "Reset Dictation": put things back in step by hand.
+    /// Drops any held key and half-finished squeeze, then stops a toggle
+    /// app that is recording with the handle up. When tinker cannot see
+    /// the app's state it presses the toggle once, which is what a user
+    /// clicking the app's own microphone button would do.
+    private func resyncDictation() {
+        squeezeEpoch.advance()
+        pendingRelease?.invalidate()
+        pendingRelease = nil
+        pendingDown?.cancel()
+        pendingDown = nil
+        actionRunner.releaseHeldKeys()
+        dictation.stopDictation()
+        if routeSession.active != nil { _ = routeSession.release(running: runningBundleIDs()) }
+        _ = reconciler.apply(edgeDown: false)
+        statusItemController.setTriggerHeld(false)
+        statusItemController.setActiveRoute(nil)
+        LevelMeter.shared.disarm()
+        WarmCapture.shared.releaseMetering()
+        inputSwitcher.restore()
+
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let route = RouteResolver.resolve(
+            frontmost: frontmost?.bundleIdentifier, frontmostName: frontmost?.localizedName,
+            running: runningBundleIDs(), config: configStore.config)
+        guard let bundle = route.toggleBundleID, let toggle = route.up else {
+            log.info("reset: cleared tinker's state (\(route.name, privacy: .public) has no toggle to reset)")
+            statusItemController.setDictationStatus(nil)
+            return
+        }
+        guard actionRunner.ensureAccessibility() else { return }
+        let recording = AppRecordingProbe.isRecording(bundleID: bundle)
+        toggleGuard.observe(bundle: bundle, recording: recording)
+        if recording == false, toggleGuard.trusts(bundle) {
+            log.info("reset: \(route.name, privacy: .public) is idle; nothing to toggle")
+        } else {
+            log.info("reset: toggling \(route.name, privacy: .public) once (recording: \(recording.map { String($0) } ?? "unknown", privacy: .public))")
+            fireUp(toggle, route: route)
+        }
+        statusItemController.setDictationStatus(nil)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -51,7 +51,7 @@ func runConfigTests() {
                     "config: effective vocabulary is builtin when extras empty")
         expectEqual(config.mappings["triggerDown"], .dictate, "config: default trigger mapping")
         expectEqual(config.mappings["modeChange"], .eraseDictation, "config: default green mapping")
-        expect(config.mappings["fxChange"] == nil, "config: orange unmapped by default")
+        expectEqual(config.mappings["fxChange"], .resyncDictation, "config: default orange mapping resets dictation")
         expectEqual(config.mappings["white"], .send, "config: white sends by default")
         expectEqual(config.routing.send, KeyChord(key: "return"), "config: default send chord is return")
         expectEqual(config.routing.sendSettleSeconds, 2.5, "config: default send settle")

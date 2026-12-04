@@ -8,7 +8,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-0.1.0}"
+# The checked-in VERSION file is the version of the NEXT release; the
+# release workflow passes the tag (and refuses a tag that disagrees). The
+# in-app updater compares this number with the latest GitHub release.
+VERSION="${VERSION:-$(tr -d '[:space:]' < VERSION)}"
 OUT="${1:-dist}"
 APP="$OUT/tinker.app"
 
