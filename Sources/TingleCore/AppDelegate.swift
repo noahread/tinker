@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var downPostedAt: Date?
     /// A release waiting for the app to finish starting (ToggleGuard.wait).
     private var pendingRelease: Timer?
+    private var squeezeEpoch = SqueezeEpoch()
 
     private let log = Logger(subsystem: Log.subsystem, category: "app")
 
@@ -284,7 +285,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         log.info("route: \(route.name, privacy: .public) (\(String(describing: route.kind), privacy: .public)) → \(route.summary, privacy: .public)")
-        // A new squeeze supersedes a release still waiting on the app.
+        // A new squeeze supersedes a release still waiting on the app,
+        // and voids a withheld closing press from the one before.
+        squeezeEpoch.advance()
         pendingRelease?.invalidate()
         pendingRelease = nil
         pendingDown?.cancel()
@@ -488,11 +491,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// it that press: the handle is up and the app is recording because of
     /// this squeeze, so closing it is not a guess.
     private func closeLateStart(route: Route, bundle: String, up: TingAction) {
+        let epoch = squeezeEpoch.current
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
-            guard let self, self.routeSession.active == nil else { return }
+            guard let self else { return }
             let recording = AppRecordingProbe.isRecording(bundleID: bundle)
+            // A newer squeeze or a reset owns the app's state now.
+            guard self.squeezeEpoch.owesLateClose(
+                scheduledIn: epoch, sessionActive: self.routeSession.active != nil,
+                recording: recording) else { return }
             self.toggleGuard.observe(bundle: bundle, recording: recording)
-            guard recording == true else { return }
             self.log.warning("\(route.name, privacy: .public) started recording late; sending the withheld closing press")
             self.fireUp(up, route: route)
         }
@@ -519,6 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the app's state it presses the toggle once, which is what a user
     /// clicking the app's own microphone button would do.
     private func resyncDictation() {
+        squeezeEpoch.advance()
         pendingRelease?.invalidate()
         pendingRelease = nil
         pendingDown?.cancel()

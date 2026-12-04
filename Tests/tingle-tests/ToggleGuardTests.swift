@@ -85,6 +85,24 @@ func runToggleGuardTests() {
                            up: .keystroke(key: "e", modifiers: []), summary: "")
     expect(asymmetric.toggleBundleID == nil, "route: different open and close actions are not a toggle")
 
+    // Review finding on noahread/tinker#2: the withheld closing press fired
+    // 3 s later even after a newer squeeze or a reset had finished, landing
+    // on a recording it did not own and reversing the app again.
+    var epoch = SqueezeEpoch()
+    epoch.advance()
+    let scheduled = epoch.current
+    expect(epoch.owesLateClose(scheduledIn: scheduled, sessionActive: false, recording: true),
+           "late close: owed when the app started late and nothing happened since")
+    expect(!epoch.owesLateClose(scheduledIn: scheduled, sessionActive: false, recording: false),
+           "late close: not owed to an idle app")
+    expect(!epoch.owesLateClose(scheduledIn: scheduled, sessionActive: false, recording: nil),
+           "late close: never on an unknown state")
+    expect(!epoch.owesLateClose(scheduledIn: scheduled, sessionActive: true, recording: true),
+           "late close: not while the handle is down")
+    epoch.advance()
+    expect(!epoch.owesLateClose(scheduledIn: scheduled, sessionActive: false, recording: true),
+           "late close: void after a newer squeeze or reset, even if input still reads as running")
+
     // The live probe answers for something that is certainly not recording.
     if let answer = AppRecordingProbe.isRecording(bundleID: "invalid.no-such-app.tinker-tests") {
         expect(!answer, "probe: an app with no audio process is not recording")

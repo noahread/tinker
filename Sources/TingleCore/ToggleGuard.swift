@@ -74,6 +74,26 @@ public enum AppRecordingProbe {
 /// in a process the probe cannot attribute (never seen recording) and
 /// apps that keep the microphone warm (never seen idle); for those the
 /// guard stays out of the way and tinker behaves as before.
+/// Counts squeezes and resets so a delayed closing press can tell whether
+/// it still belongs to the latest one. A late press that outlives its
+/// squeeze would land on a recording it does not own (or on the input lag
+/// CoreAudio reports after a stop) and reverse the app again.
+public struct SqueezeEpoch: Equatable {
+    public private(set) var current = 0
+
+    public init() {}
+
+    /// A new squeeze or a reset: everything scheduled before is void.
+    public mutating func advance() { current += 1 }
+
+    /// Whether the withheld closing press scheduled in `epoch` is still
+    /// owed: nothing happened since, the handle is up, and the app is
+    /// known to be recording.
+    public func owesLateClose(scheduledIn epoch: Int, sessionActive: Bool, recording: Bool?) -> Bool {
+        epoch == current && !sessionActive && recording == true
+    }
+}
+
 public struct ToggleGuard: Equatable {
     /// How long after the opening chord an app may take to start
     /// capturing. A release inside this window with the app still idle
