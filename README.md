@@ -73,6 +73,22 @@ xattr -dr com.apple.quarantine /Applications/tinker.app
 (or right-click the app → Open). A locked-down work Mac may not allow that
 at all; build from source there instead.
 
+### Updating
+
+From 0.2.0 on, tinker updates itself. It checks GitHub Releases once a day
+and the menu item changes to **Update to tinker X…** when there is a newer
+one; **Check for Updates…** asks right away. Installing downloads the
+release zip, checks it against the SHA-256 published beside it, confirms it
+is tinker at the advertised version with an intact signature, swaps the app
+in place and relaunches. Nothing is replaced until all of that passes, and
+the previous copy is put back if the swap fails. ⌥-click the menu to turn
+the daily check off.
+
+While releases are ad-hoc signed, macOS treats every update as a new app
+and asks for Microphone and Accessibility again. A Developer ID in the
+repository's secrets makes the grants stick. Versions before 0.2.0 have no
+updater: install 0.2.0 by hand once.
+
 ### Install from source
 
 You need Xcode Command Line Tools (`xcode-select --install`) and macOS 26+
@@ -142,6 +158,13 @@ Every squeeze is routed, in this order:
 The route is pinned when you squeeze: if you ⌘-Tab away mid-sentence,
 the closing ⌘D still goes back to Claude.
 
+Toggle shortcuts carry no state, so an app that misses one press ends up
+reversed: holding stops the recording and letting go starts it. tinker
+asks macOS whether the app is actually recording and only presses the
+toggle when that moves it toward what the handle is doing, which puts a
+reversed app back in step on the next squeeze. The **orange button** (or
+**Reset Dictation** in the menu) does it on demand.
+
 Open **Settings…** from the tinker menu to manage all of this: the Apps
 tab lists the apps with their own dictation (Claude and Codex on, ChatGPT
 and Cursor as disabled starting points until you set their shortcuts),
@@ -183,7 +206,7 @@ ting's mic instead of your laptop's.
 | squeeze handle | voice into the focused app, via its own dictation, a fallback transcriber, or built-in dictation; release to finish |
 | white button | send it: the app's submit shortcut (Return, or ⌘Return where configured), waiting for a late transcript first |
 | green button | erase the last dictated take (repeat for earlier takes); also cycles the ting's mode LED, which changes nothing here |
-| orange button | unmapped (cycles the ting's own voice preset); the default config shows how to make it summon your agent |
+| orange button | reset dictation: puts a toggle-style app (Claude, MacWhisper) back in step if holding has started to stop it and letting go to start it. Also "Reset Dictation" in the menu |
 
 Every one of these is just a default. tingle is configurable by design —
 the summon list, what each button does, the dictation vocabulary, the

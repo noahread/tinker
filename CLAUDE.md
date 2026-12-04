@@ -41,6 +41,18 @@ every bug fix.
   AppKit-free and covered by `Tests/tingle-tests/RouteResolverTests.swift`.
 - Lifecycle invariant from upstream still holds: a release ALWAYS releases
   held keys and stops built-in dictation before any route `up` action.
+- Toggle routes (same action on down and up) are stateless at the app, so
+  tinker's balanced down/up pairs still end up REVERSED when the app drops
+  one press (2026-12-03). `ToggleGuard` + `AppRecordingProbe` (CoreAudio
+  per-process `IsRunningInput`, helpers matched by bundle-id prefix) press
+  a toggle only when the app is not already where the handle wants it. The
+  probe is believed per app only after it has been seen both idle and
+  recording in this run; otherwise behaviour is the old blind pairing.
+  Never auto-press a toggle on a guess: the only unprompted press is the
+  withheld closing one for an app that started late.
+- A release inside the 0.3 s input-switch delay cancels the pending down
+  and sends nothing; running both posted them in reverse order (a stuck
+  held key in Codex).
 - Config: `[apps."<bundle id>"]` tables merge per app with the defaults;
   a user `[[fallback]]` array replaces the default list wholesale; "builtin"
   is simply `[mappings] triggerDown/triggerUp`.
@@ -189,9 +201,20 @@ subjects (`feat:`, `fix:`, `chore:`, …) are preferred but not enforced.
 - `scripts/install.sh` builds, installs to /Applications and relaunches.
   `scripts/bundle.sh` auto-detects a signing identity (Developer ID, else
   Apple Development, else ad-hoc; `CODESIGN_IDENTITY=-` forces ad-hoc).
-- Releases: push a tag `vX.Y.Z` → `.github/workflows/release.yml` builds,
-  zips and publishes a GitHub Release. Ad-hoc signed unless the Developer
-  ID / notarization secrets exist (see the workflow header).
+- Releases: bump `VERSION`, then push a tag `vX.Y.Z` that matches it →
+  `.github/workflows/release.yml` builds, zips and publishes a GitHub
+  Release (it refuses a tag that disagrees with `VERSION`). Ad-hoc signed
+  unless the Developer ID / notarization secrets exist (see the workflow
+  header). `VERSION` is also what local builds report, so a dev build is
+  never offered the release it was built toward.
+- Self-update (`UpdateCheck.swift` pure, `Updater.swift` I/O): daily check
+  of `releases/latest`; install = download zip + `.sha256` from this repo's
+  release URL only, verify checksum, bundle id, version and `codesign
+  --verify`, then a detached `/bin/sh` script waits for the app to quit,
+  swaps the bundle (restoring the old one on failure) and relaunches. The
+  release workflow's asset names (`tinker-<version>.zip` and `.sha256`) are
+  the contract. `TINGLE_UPDATE_CHECK=1|download <binary>` runs the check
+  headlessly without installing. Ad-hoc releases reset TCC on every update.
 - Flash EP writes `tinker.json` (firmware version + payload SHA-256) to
   TINGDISK; `Flasher.adoptionOnDisk` reads it on any Mac so a set-up ting
   is adopted into Prefs without a second firmware ritual. Restore stock

@@ -24,6 +24,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// Injects a synthetic ting event (menu "Simulate squeeze") so routing
     /// can be exercised with no ting attached.
     var onSimulatedEvent: ((TingEvent) -> Void)?
+    /// "Reset Dictation" (same as the orange button's resyncDictation).
+    var onResyncDictation: (() -> Void)?
     private let micPermissionItem = NSMenuItem(
         title: "⚠️ Grant microphone access…",
         action: #selector(fixMicrophonePermission),
@@ -44,6 +46,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let restoreItem = NSMenuItem(title: "Restore stock", action: #selector(restoreStock), keyEquivalent: "")
     private let firmwareItem = NSMenuItem(title: "Upgrade ting firmware…", action: #selector(upgradeFirmware), keyEquivalent: "")
     private let launchAtLoginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+    private let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+    private let autoUpdateItem = NSMenuItem(title: "Check for Updates Automatically", action: #selector(toggleAutomaticUpdateChecks), keyEquivalent: "")
+    private let updater = Updater()
 
     private let log = Logger(subsystem: Log.subsystem, category: "menu")
     private let settingsWindow: SettingsWindowController
@@ -79,6 +84,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         rebuildInputDeviceSubmenu()
         registerLaunchAtLoginOnFirstRun()
         updateLaunchAtLoginState()
+        updater.onChange = { [weak self] in self?.refreshUpdateItem() }
+        refreshUpdateItem()
+        updater.startAutomaticChecks()
     }
 
     /// Refresh the dynamic bits every time the menu opens (device list,
@@ -89,6 +97,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         rebuildInputDeviceSubmenu()
         updateLaunchAtLoginState()
         refreshRouteItems()
+        refreshUpdateItem()
         let advanced = NSEvent.modifierFlags.contains(.option)
         for item in advancedItems { item.isHidden = !advanced }
     }
@@ -121,6 +130,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(advanced(fallbackRouteItem))
         lastRouteItem.isEnabled = false
         menu.addItem(advanced(lastRouteItem))
+        let resyncItem = NSMenuItem(title: "Reset Dictation", action: #selector(resyncDictation), keyEquivalent: "")
+        resyncItem.target = self
+        resyncItem.toolTip = "Use when holding the handle stops recording and letting go starts it. Same as the orange button."
+        menu.addItem(resyncItem)
         let simulateItem = NSMenuItem(title: "Simulate squeeze (2 s)", action: #selector(simulateSqueeze), keyEquivalent: "")
         simulateItem.target = self
         menu.addItem(advanced(simulateItem))
@@ -167,6 +180,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         launchAtLoginItem.target = self
         menu.addItem(launchAtLoginItem)
+        updateItem.target = self
+        menu.addItem(updateItem)
+        autoUpdateItem.target = self
+        menu.addItem(advanced(autoUpdateItem))
 
         menu.addItem(.separator())
 
@@ -297,6 +314,42 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     /// The menu closes before this runs, so the previously frontmost app
     /// is back in front: the squeeze routes exactly as a real one would.
+    // MARK: - Updates (tinker)
+
+    private func refreshUpdateItem() {
+        autoUpdateItem.state = Updater.automaticChecksEnabled ? .on : .off
+        updateItem.isEnabled = true
+        switch updater.state {
+        case .available(let release):
+            updateItem.title = "Update to tinker \(release.version)…"
+        case .checking:
+            updateItem.title = "Checking for Updates…"
+            updateItem.isEnabled = false
+        case .downloading(let release):
+            updateItem.title = "Downloading tinker \(release.version)…"
+            updateItem.isEnabled = false
+        case .idle, .upToDate, .failed:
+            updateItem.title = "Check for Updates…"
+        }
+    }
+
+    @objc private func checkForUpdates() {
+        if case .available(let release) = updater.state {
+            updater.offer(release)
+        } else {
+            updater.check(userInitiated: true)
+        }
+    }
+
+    @objc private func toggleAutomaticUpdateChecks() {
+        Updater.automaticChecksEnabled.toggle()
+        refreshUpdateItem()
+    }
+
+    @objc private func resyncDictation() {
+        onResyncDictation?()
+    }
+
     @objc private func simulateSqueeze() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             self?.onSimulatedEvent?(.triggerDown)

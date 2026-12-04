@@ -7,9 +7,17 @@ final class FloatingAlert: NSObject, NSWindowDelegate {
     private let panel: NSPanel
     private let model: AlertContent
 
+    /// An extra button. `closes` dismisses the alert before running.
+    struct Action {
+        let title: String
+        var closes = false
+        let handler: () -> Void
+    }
+
     @discardableResult
-    static func show(title: String, text: String, showsOK: Bool = true) -> FloatingAlert {
-        let alert = FloatingAlert(title: title, text: text, showsOK: showsOK)
+    static func show(title: String, text: String, showsOK: Bool = true,
+                     actions: [Action] = [], footnote: String? = nil) -> FloatingAlert {
+        let alert = FloatingAlert(title: title, text: text, showsOK: showsOK, actions: actions, footnote: footnote)
         live.append(alert)
         alert.panel.center()
         alert.panel.makeKeyAndOrderFront(nil)
@@ -25,8 +33,8 @@ final class FloatingAlert: NSObject, NSWindowDelegate {
         DispatchQueue.main.async { [weak self] in self?.resizeToFit() }
     }
 
-    private init(title: String, text: String, showsOK: Bool) {
-        model = AlertContent(title: title, text: text, showsOK: showsOK)
+    private init(title: String, text: String, showsOK: Bool, actions: [Action], footnote: String?) {
+        model = AlertContent(title: title, text: text, showsOK: showsOK, actions: actions, footnote: footnote)
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 240),
                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
         panel.title = AppIdentity.displayName
@@ -59,10 +67,14 @@ private final class AlertContent: ObservableObject {
     let title: String
     @Published var text: String
     let showsOK: Bool
-    init(title: String, text: String, showsOK: Bool) {
+    let actions: [FloatingAlert.Action]
+    let footnote: String?
+    init(title: String, text: String, showsOK: Bool, actions: [FloatingAlert.Action], footnote: String?) {
         self.title = title
         self.text = text
         self.showsOK = showsOK
+        self.actions = actions
+        self.footnote = footnote
     }
 }
 
@@ -70,10 +82,15 @@ private struct AlertView: View {
     @ObservedObject var model: AlertContent
     let dismiss: () -> Void
 
+    private func perform(_ action: FloatingAlert.Action) {
+        if action.closes { dismiss() }
+        action.handler()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .top, spacing: 14) {
-                Image(systemName: model.showsOK ? "info.circle" : "cable.connector")
+                Image(systemName: model.showsOK ? "info.circle" : (model.footnote == nil ? "cable.connector" : "arrow.down.circle"))
                     .font(.system(size: 28)).foregroundStyle(Color.accentColor)
                     .accessibilityHidden(true)
                 Text(model.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
@@ -88,13 +105,24 @@ private struct AlertView: View {
             if model.showsOK {
                 HStack {
                     Spacer()
-                    Button("Done", action: dismiss).keyboardShortcut(.defaultAction)
+                    if model.actions.isEmpty {
+                        Button("Done", action: dismiss).keyboardShortcut(.defaultAction)
+                    } else {
+                        Button("Not Now", action: dismiss).keyboardShortcut(.cancelAction)
+                        ForEach(Array(model.actions.enumerated()), id: \.offset) { index, action in
+                            if index == model.actions.count - 1 {
+                                Button(action.title) { perform(action) }.keyboardShortcut(.defaultAction)
+                            } else {
+                                Button(action.title) { perform(action) }
+                            }
+                        }
+                    }
                 }
             } else {
                 Divider()
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text("Keep your ting connected.").font(.callout).foregroundStyle(.secondary)
+                    Text(model.footnote ?? "Keep your ting connected.").font(.callout).foregroundStyle(.secondary)
                 }
             }
         }
